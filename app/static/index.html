@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HawkEye - Video Forensics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top right, #111827 0%, #090d16 55%, #05070c 100%);
+      color: #f3f4f6;
+      min-height: 100vh;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .glass {
+      background: rgba(17, 24, 39, 0.78);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .glass-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .glass-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.45);
+      box-shadow: 0 12px 32px -10px rgba(14, 165, 233, 0.22);
+    }
+    .chip {
+      transition: all 0.15s ease;
+    }
+    .chip:hover {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: #e0f2fe;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-sky-500 selection:text-white">
+
+  <header class="sticky top-0 z-30 glass border-b border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-sky-600 flex items-center justify-center font-bold text-sm tracking-wider text-white">
+          HE
+        </div>
+        <div>
+          <div class="flex items-center gap-2.5">
+            <h1 class="text-xl font-bold tracking-tight text-white">HawkEye</h1>
+            <span class="text-[11px] mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              Video Search
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">CLIP + ChromaDB retrieval with VLM reranking and FFmpeg clip extraction</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3 text-xs mono">
+        <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span class="text-slate-400">Segments:</span>
+          <span id="stat-segments" class="text-white font-semibold">-</span>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
+          <span class="text-slate-400">Frames:</span>
+          <span id="stat-frames" class="text-white font-semibold">-</span>
+        </div>
+        <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
+          <span class="text-slate-400">Device:</span>
+          <span id="stat-device" class="text-sky-400 font-semibold uppercase">MPS</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
+
+    <aside class="lg:col-span-4 space-y-6">
+      <div class="glass rounded-2xl p-6 space-y-5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Search Options</h2>
+          <span class="text-xs mono text-sky-400">Retrieve -> Rerank</span>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1.5">Pooling Mode</label>
+          <select id="pooling" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400">
+            <option value="max_frame" selected>Per-Frame Max Score</option>
+            <option value="mean">Mean Pooled Segment Vector</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300 font-medium">Stage 1: Top-K Candidates</span>
+            <span id="topk-val" class="mono text-sky-400">18</span>
+          </div>
+          <input id="top_k" type="range" min="5" max="50" step="1" value="18"
+            oninput="document.getElementById('topk-val').innerText = this.value"
+            class="w-full accent-sky-500 cursor-pointer" />
+        </div>
+
+        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-900/75 border border-slate-800">
+          <div>
+            <div class="text-sm font-medium text-white">Stage 2: VLM Reranker</div>
+            <div class="text-xs text-slate-400">Scores candidate frames 0-10</div>
+          </div>
+          <input id="use_reranker" type="checkbox" checked class="w-5 h-5 accent-sky-500 rounded cursor-pointer" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Return Top-N</span>
+              <span id="topn-val" class="mono text-sky-400">6</span>
+            </div>
+            <input id="top_n" type="range" min="1" max="12" step="1" value="6"
+              oninput="document.getElementById('topn-val').innerText = this.value"
+              class="w-full accent-sky-500 cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Clip Pad (sec)</span>
+              <span id="pad-val" class="mono text-sky-400">4.0s</span>
+            </div>
+            <input id="pad" type="range" min="1" max="6" step="0.5" value="4.0"
+              oninput="document.getElementById('pad-val').innerText = this.value + 's'"
+              class="w-full accent-sky-500 cursor-pointer" />
+          </div>
+        </div>
+      </div>
+
+      <div class="glass rounded-2xl p-6 space-y-4">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Image Query (Optional)</h2>
+        <p class="text-xs text-slate-400">Upload a reference frame or photo to search by visual similarity.</p>
+        <input id="image_input" type="file" accept="image/jpeg,image/png"
+          class="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30 cursor-pointer" />
+        <div id="image-preview-wrap" class="hidden relative">
+          <img id="image-preview" class="w-full h-32 object-cover rounded-xl border border-slate-700" />
+          <button onclick="clearImage()" type="button" class="absolute top-2 right-2 bg-slate-900/90 text-xs px-2 py-1 rounded-md text-rose-400 border border-rose-500/30 hover:bg-rose-500/20">Clear</button>
+        </div>
+      </div>
+
+      <div class="glass rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Indexed Videos</h2>
+          <span class="text-xs mono text-emerald-400">data/raw/</span>
+        </div>
+        <ul id="video-list" class="space-y-1.5 text-xs mono text-slate-300"></ul>
+
+        <div class="pt-3 border-t border-slate-800/80 space-y-2.5">
+          <label class="block text-xs font-medium text-slate-300">Upload & Index MP4</label>
+          <input id="video_upload" type="file" accept="video/mp4"
+            class="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-500/20 file:text-emerald-300 hover:file:bg-emerald-500/30 cursor-pointer" />
+          <button id="ingest-btn" onclick="uploadAndIngestVideo()" type="button"
+            class="w-full py-2 px-4 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition">
+            Index Video
+          </button>
+          <p id="ingest-status" class="text-xs mono text-slate-400 hidden"></p>
+        </div>
+      </div>
+    </aside>
+
+    <section class="lg:col-span-8 space-y-6">
+
+      <div class="glass rounded-2xl p-6 space-y-4">
+        <form id="search-form" onsubmit="runSearch(event)" class="flex flex-col sm:flex-row gap-3">
+          <div class="relative flex-1">
+            <input id="query_input" type="text"
+              value="white truck overtaking on the highway"
+              placeholder="Enter search query (e.g., white truck overtaking on the highway)..."
+              class="w-full rounded-xl bg-slate-900/95 border border-slate-700/90 px-4 py-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400" />
+          </div>
+          <button id="search-btn" type="submit"
+            class="px-6 py-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm transition flex items-center justify-center whitespace-nowrap">
+            Search Footage
+          </button>
+        </form>
+
+        <div>
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-2 font-medium">Sample Queries:</div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="setQuery('white truck overtaking on the highway')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              white truck overtaking on the highway
+            </button>
+            <button type="button" onclick="setQuery('red car stopped at red traffic light intersection')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              red car stopped at red traffic light intersection
+            </button>
+            <button type="button" onclick="setQuery('person walking across crosswalk at night')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              person walking across crosswalk at night
+            </button>
+            <button type="button" onclick="setQuery('blue police car with flashing lights at night')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              blue police car with flashing lights at night
+            </button>
+            <button type="button" onclick="setQuery('white ambulance with red cross on highway')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              white ambulance with red cross on highway
+            </button>
+            <button type="button" onclick="setQuery('silver sedan driving in heavy rain')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              silver sedan driving in heavy rain
+            </button>
+            <button type="button" onclick="setQuery('orange construction cones blocking highway lane')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              orange construction cones blocking highway lane
+            </button>
+            <button type="button" onclick="setQuery('yellow school bus driving on city street')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
+              yellow school bus driving on city street
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="telemetry-bar" class="hidden glass rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 text-xs mono">
+        <div class="flex items-center gap-2">
+          <span class="text-emerald-400 font-semibold" id="result-count">0 matches</span>
+          <span class="text-slate-500">for</span>
+          <span class="text-sky-300 font-medium" id="active-query"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-4 text-slate-300">
+          <span>Retrieval: <strong id="lat-retrieve" class="text-emerald-400">0 ms</strong></span>
+          <span>Rerank: <strong id="lat-rerank" class="text-amber-300">0 ms</strong></span>
+          <span>Total: <strong id="lat-total" class="text-sky-300">0 ms</strong></span>
+        </div>
+      </div>
+
+      <div id="results-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6"></div>
+
+    </section>
+  </main>
+
+  <script>
+    const imageInput = document.getElementById('image_input');
+    imageInput.addEventListener('change', () => {
+      const file = imageInput.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = e => {
+          document.getElementById('image-preview').src = e.target.result;
+          document.getElementById('image-preview-wrap').classList.remove('hidden');
+        };
+        reader.readAsDataURL(file);
+      }
+    });
+
+    function clearImage() {
+      imageInput.value = '';
+      document.getElementById('image-preview-wrap').classList.add('hidden');
+    }
+
+    function setQuery(q) {
+      document.getElementById('query_input').value = q;
+      runSearch();
+    }
+
+    async function loadStats() {
+      try {
+        const res = await fetch('/stats');
+        const data = await res.json();
+        document.getElementById('stat-segments').innerText = data.segments_indexed;
+        document.getElementById('stat-frames').innerText = data.frames_indexed;
+        document.getElementById('stat-device').innerText = data.device;
+        const vList = document.getElementById('video-list');
+        vList.innerHTML = (data.videos || []).map(v => `
+          <li class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800/80">
+            <span>${v}</span>
+            <a href="/raw/${v}" target="_blank" class="text-sky-400 hover:underline">raw</a>
+          </li>
+        `).join('');
+      } catch (e) {
+        console.error('Failed to load stats:', e);
+      }
+    }
+
+    async function uploadAndIngestVideo() {
+      const fileInput = document.getElementById('video_upload');
+      const statusEl = document.getElementById('ingest-status');
+      const btn = document.getElementById('ingest-btn');
+      if (!fileInput.files.length) {
+        alert('Select an .mp4 file to upload first.');
+        return;
+      }
+      const formData = new FormData();
+      formData.append('video', fileInput.files[0]);
+
+      btn.disabled = true;
+      statusEl.classList.remove('hidden');
+      statusEl.innerText = 'Extracting frames & indexing...';
+
+      try {
+        const res = await fetch('/ingest-upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Ingestion failed');
+        statusEl.innerText = `Indexed ${data.video} (${data.segments_added} segments)`;
+        await loadStats();
+      } catch (err) {
+        statusEl.innerText = `Error: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function runSearch(e) {
+      if (e) e.preventDefault();
+      const btn = document.getElementById('search-btn');
+      const grid = document.getElementById('results-grid');
+      const q = document.getElementById('query_input').value.trim();
+      const imgFile = imageInput.files[0];
+
+      if (!q && !imgFile) {
+        alert('Enter a query or upload a reference image.');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerText = 'Searching...';
+      grid.innerHTML = `
+        <div class="col-span-full glass rounded-2xl p-12 text-center text-slate-400 mono text-sm animate-pulse">
+          Searching segments and cutting clips...
+        </div>
+      `;
+
+      const formData = new FormData();
+      if (q) formData.append('query', q);
+      if (imgFile) formData.append('image', imgFile);
+      formData.append('pooling', document.getElementById('pooling').value);
+      formData.append('top_k', document.getElementById('top_k').value);
+      formData.append('top_n', document.getElementById('top_n').value);
+      formData.append('use_reranker', document.getElementById('use_reranker').checked);
+      formData.append('pad', document.getElementById('pad').value);
+      formData.append('generate_clips', 'true');
+
+      try {
+        const res = await fetch('/search', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Search failed');
+
+        document.getElementById('telemetry-bar').classList.remove('hidden');
+        document.getElementById('result-count').innerText = `${data.results.length} clips`;
+        document.getElementById('active-query').innerText = `"${data.query}"`;
+        document.getElementById('lat-retrieve').innerText = `${data.retrieve_ms} ms`;
+        document.getElementById('lat-rerank').innerText = `${data.rerank_ms} ms`;
+        document.getElementById('lat-total').innerText = `${data.total_ms} ms`;
+
+        if (!data.results.length) {
+          grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-8 text-center text-slate-400">No matching segments found.</div>`;
+          return;
+        }
+
+        grid.innerHTML = data.results.map(item => {
+          const vlmBadge = item.vlm_score !== null && item.vlm_score !== undefined
+            ? `<span class="px-2.5 py-1 rounded-md text-xs mono font-semibold ${
+                item.vlm_score >= 7 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' :
+                item.vlm_score >= 4 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' :
+                'bg-slate-800 text-slate-400 border border-slate-700'
+              }">VLM: ${item.vlm_score}/10</span>`
+            : '';
+
+          const framesStrip = (item.frame_urls || []).slice(0, 5).map(u =>
+            `<img src="${u}" class="h-12 w-20 object-cover rounded border border-slate-700/80 hover:scale-105 transition" title="Sampled segment frame" />`
+          ).join('');
+
+          return `
+            <article class="glass-card rounded-2xl overflow-hidden flex flex-col justify-between">
+              <div>
+                <div class="relative bg-black aspect-video">
+                  ${item.clip_url
+                    ? `<video src="${item.clip_url}" controls preload="metadata" class="w-full h-full object-contain"></video>`
+                    : `<div class="w-full h-full flex items-center justify-center text-xs text-slate-500">Clip unavailable</div>`
+                  }
+                  <div class="absolute top-3 left-3 px-2.5 py-1 rounded-md bg-slate-950/85 border border-slate-700/80 text-xs mono font-bold text-sky-400">
+                    #${item.rank}
+                  </div>
+                </div>
+
+                <div class="p-4 space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 class="text-sm font-bold text-white mono">${item.video}</h3>
+                      <p class="text-xs mono text-slate-400">${item.time_range} (${item.start}s - ${item.end}s)</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="px-2.5 py-1 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs mono">
+                        CLIP: ${item.score.toFixed(3)}
+                      </span>
+                      ${vlmBadge}
+                    </div>
+                  </div>
+
+                  ${framesStrip ? `
+                    <div>
+                      <div class="text-[10px] uppercase tracking-wider text-slate-500 mb-1 mono">Sampled Frames (1 FPS)</div>
+                      <div class="flex gap-1.5 overflow-x-auto pb-1">${framesStrip}</div>
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      } catch (err) {
+        grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-6 text-rose-400 mono text-sm">Error: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = 'Search Footage';
+      }
+    }
+
+    loadStats().then(() => runSearch());
+  </script>
+</body>
+</html>
