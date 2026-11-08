@@ -1,0 +1,203 @@
+[
+  {
+    "query": "white truck overtaking on the highway",
+    "video": "video1.mp4",
+    "relevant": [[10.0, 15.0]]
+  },
+  {
+    "query": "large white semi truck passing a blue car on highway",
+    "video": "video1.mp4",
+    "relevant": [[10.0, 15.0]]
+  },
+  {
+    "query": "white freight truck overtaking in the fast lane",
+    "video": "video3.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "heavy white truck on the highway",
+    "video": "video3.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "red car stopped at red traffic light intersection",
+    "video": "video1.mp4",
+    "relevant": [[5.0, 10.0]]
+  },
+  {
+    "query": "red sports car waiting at a traffic signal",
+    "video": "video1.mp4",
+    "relevant": [[5.0, 10.0]]
+  },
+  {
+    "query": "red vehicle at intersection stop line with red light",
+    "video": "video3.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "bright red car stopped at intersection",
+    "video": "video3.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "person walking across crosswalk at night",
+    "video": "video1.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "pedestrian crossing zebra crosswalk in the dark at night",
+    "video": "video1.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "person walking on street crosswalk under streetlights at night",
+    "video": "video3.mp4",
+    "relevant": [[10.0, 15.0]]
+  },
+  {
+    "query": "nighttime pedestrian crossing the road",
+    "video": "video3.mp4",
+    "relevant": [[10.0, 15.0]]
+  },
+  {
+    "query": "yellow school bus driving on city street",
+    "video": "video1.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "large yellow bus with windows on the road",
+    "video": "video1.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "yellow school bus in daylight traffic",
+    "video": "video3.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "school bus painted yellow driving down the road",
+    "video": "video3.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "silver sedan driving in heavy rain",
+    "video": "video2.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "grey silver car on wet road during rainstorm",
+    "video": "video2.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "car driving through falling rain in overcast weather",
+    "video": "video2.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "silver passenger car in rainy conditions",
+    "video": "video2.mp4",
+    "relevant": [[0.0, 5.0]]
+  },
+  {
+    "query": "blue police car with flashing lights at night",
+    "video": "video2.mp4",
+    "relevant": [[5.0, 10.0]]
+  },
+  {
+    "query": "police cruiser with red and blue siren at night",
+    "video": "video2.mp4",
+    "relevant": [[5.0, 10.0]]
+  },
+  {
+    "query": "night patrol blue police vehicle on road",
+    "video": "video3.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "blue law enforcement car with roof lights at night",
+    "video": "video3.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "green delivery van near green park",
+    "video": "video2.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "green cargo van driving next to grass park",
+    "video": "video2.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "green commercial delivery vehicle by grassy roadside",
+    "video": "video2.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "green van on road with green lawn background",
+    "video": "video2.mp4",
+    "relevant": [[15.0, 20.0]]
+  },
+  {
+    "query": "orange construction cones blocking highway lane",
+    "video": "video2.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "row of orange traffic cones on the road",
+    "video": "video2.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "highway roadwork zone with orange cones",
+    "video": "video2.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "orange safety cones lined up on asphalt highway",
+    "video": "video2.mp4",
+    "relevant": [[20.0, 25.0]]
+  },
+  {
+    "query": "white ambulance with red cross on highway",
+    "video": "video2.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "emergency medical ambulance vehicle with red cross symbol",
+    "video": "video2.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "white rescue ambulance driving on road",
+    "video": "video2.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "ambulance van with red cross and emergency light",
+    "video": "video2.mp4",
+    "relevant": [[25.0, 30.0]]
+  },
+  {
+    "query": "empty highway road in daylight with no cars",
+    "video": "video1.mp4",
+    "relevant": [[0.0, 5.0], [15.0, 20.0]]
+  },
+  {
+    "query": "clear open asphalt highway in daytime",
+    "video": "video2.mp4",
+    "relevant": [[10.0, 15.0]]
+  },
+  {
+    "query": "empty road with white dashed lane markings and blue sky",
+    "video": "video3.mp4",
+    "relevant": [[5.0, 10.0]]
+  },
+  {
+    "query": "unoccupied highway lane under clear sky",
+    "video": "video1.mp4",
+    "relevant": [[0.0, 5.0], [15.0, 20.0]]
+  }
+]
+
