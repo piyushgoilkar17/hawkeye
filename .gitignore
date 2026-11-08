@@ -1,0 +1,13 @@
+.venv/
+data/
+__pycache__/
+*.mp4
+*.mkv
+chroma_db/
+.env
+.DS_Store
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+
