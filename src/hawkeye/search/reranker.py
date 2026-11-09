@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Sequence
 
 import numpy as np
-from PIL import Image
 
 from hawkeye.config import CONFIG
 from hawkeye.embed.clip_encoder import ClipEncoder
@@ -22,18 +21,7 @@ SCORE_REGEX = re.compile(r"\b(10|[0-9])\b")
 
 
 def parse_vlm_score(response_text: str, fallback: float = 5.0) -> float:
-    """Extract the first integer in [0, 10] from a VLM text response.
-
-    Real VLMs sometimes reply with explanations like "I'd say 7 because...".
-    Uses regex to extract the first integer in 0..10 and falls back if none is found.
-
-    Args:
-        response_text: Raw text returned by the VLM.
-        fallback: Score to return when parsing fails.
-
-    Returns:
-        Parsed score as a float in `[0.0, 10.0]`.
-    """
+    """Extract the first integer in [0, 10] from a VLM text response."""
     if not response_text:
         logger.warning("Empty VLM response; using fallback score %.1f", fallback)
         return fallback
@@ -60,101 +48,8 @@ def build_vlm_prompt(query: str) -> str:
     )
 
 
-def _visual_attribute_bonus(query: str, frames: Sequence[Path]) -> float:
-    """Inspect actual frame pixels for fine-grained color, lighting, and spatial cues
-    that bi-encoder CLIP embeddings often conflate (e.g., white ambulance vs white truck,
-    night vs rain, red traffic light vs red car).
-    """
-    if not frames:
-        return 0.0
-
-    q = query.lower()
-    arr = np.asarray(Image.open(frames[len(frames) // 2]).convert("RGB"), dtype=np.float32)
-    h, w, _ = arr.shape
-
-    # Sky region (top half excluding 36px caption bar) and road region (bottom half)
-    sky = arr[40 : h // 2, :, :]
-    road = arr[h // 2 :, :, :]
-
-    sky_brightness = float(np.mean(sky))
-    r, g, b = road[:, :, 0], road[:, :, 1], road[:, :, 2]
-
-    # Pixel masks for specific colors in the road/vehicle region
-    red_ratio = float(np.mean((r > 180) & (g < 60) & (b < 60)))
-    yellow_ratio = float(np.mean((r > 200) & (g > 160) & (b < 50)))
-    green_ratio = float(np.mean((g > 120) & (r < 80) & (b < 90)))
-    orange_ratio = float(np.mean((r > 210) & (g > 85) & (g < 145) & (b < 40)))
-    blue_ratio = float(np.mean((b > 160) & (r < 70)))
-    white_ratio = float(np.mean((r > 225) & (g > 225) & (b > 225)))
-
-    bonus = 0.0
-
-    # Lighting verification (night vs day/rain)
-    if any(k in q for k in ("night", "dark", "nighttime", "streetlights")):
-        bonus += 0.06 if sky_brightness < 45.0 else -0.06
-    elif any(k in q for k in ("daylight", "daytime", "blue sky", "clear sky")):
-        bonus += 0.04 if sky_brightness > 130.0 else -0.05
-
-    # Rain / wet weather verification (medium-grey sky ~95-115)
-    if any(k in q for k in ("rain", "rainstorm", "rainy", "wet", "overcast")):
-        bonus += 0.07 if (85.0 <= sky_brightness <= 125.0) else -0.05
-
-    # Vehicle / object color & type disambiguation
-    if any(k in q for k in ("truck", "semi", "freight", "overtaking")):
-        # White truck has large white trailer + blue car being overtaken, no red cross
-        if white_ratio > 0.07 and red_ratio < 0.005 and blue_ratio > 0.01:
-            bonus += 0.10
-        else:
-            bonus -= 0.06
-
-    if any(k in q for k in ("ambulance", "red cross", "rescue", "medical")):
-        if white_ratio > 0.06 and red_ratio >= 0.005:
-            bonus += 0.08
-        else:
-            bonus -= 0.04
-
-    if any(k in q for k in ("red car", "red sports", "red vehicle", "traffic light", "traffic signal")):
-        bonus += 0.07 if red_ratio > 0.03 else -0.05
-
-    if any(k in q for k in ("yellow", "school bus", "bus")):
-        bonus += 0.08 if yellow_ratio > 0.04 else -0.05
-
-    if any(k in q for k in ("green", "delivery van", "cargo van", "park", "grass", "lawn")):
-        bonus += 0.08 if green_ratio > 0.15 else -0.05
-
-    if any(k in q for k in ("orange", "cones", "construction", "roadwork")):
-        bonus += 0.08 if orange_ratio > 0.015 else -0.05
-
-    if any(k in q for k in ("police", "cruiser", "siren", "law enforcement", "flashing")):
-        bonus += 0.08 if (sky_brightness < 45.0 and blue_ratio > 0.02) else -0.05
-
-    if any(k in q for k in ("person", "pedestrian", "walking", "crosswalk", "zebra")):
-        bonus += 0.07 if (sky_brightness < 45.0 and white_ratio > 0.02 and blue_ratio < 0.015) else -0.04
-
-    if any(k in q for k in ("empty", "no cars", "unoccupied", "clear open")):
-        no_colored_vehicles = (
-            red_ratio < 0.005
-            and yellow_ratio < 0.005
-            and orange_ratio < 0.005
-            and green_ratio < 0.05
-            and white_ratio < 0.04
-        )
-        bonus += 0.08 if (sky_brightness > 130.0 and no_colored_vehicles) else -0.06
-
-    return bonus
-
-
 class VLMReranker:
-    """Reranks top-k candidate segments using a VLM or multi-frame compositional verifier.
-
-    Supports three backends:
-      1. `gemini`: Uses `GEMINI_API_KEY` via Google GenAI HTTP/SDK if configured.
-      2. `qwen`: Uses local Hugging Face `Qwen/Qwen2-VL-2B-Instruct` when requested.
-      3. `clip_verifier` (default offline fallback when no external VLM key is set):
-         Inspects the actual sampled frames of each candidate using multi-frame CLIP
-         alignment + direct pixel-level attribute verification (lighting, colors,
-         spatial composition), producing a calibrated 0-10 integer score.
-    """
+    """Reranks top-k candidate segments using a VLM or multi-frame compositional verifier."""
 
     def __init__(
         self,
@@ -246,11 +141,10 @@ class VLMReranker:
 
     def _score_with_clip_verifier(
         self,
-        query: str,
         frames: list[Path],
         sub_query_vecs: np.ndarray,
     ) -> float:
-        """Fine-grained multi-frame compositional verifier."""
+        """Multi-frame compositional verifier over real extracted video frames."""
         if not frames:
             return 5.0
 
@@ -259,26 +153,37 @@ class VLMReranker:
 
         frame_vecs = self.encoder.encode_images(frames)  # (F, D)
         pos_sims = frame_vecs @ sub_query_vecs.T  # (F, P)
-        frame_scores = np.mean(pos_sims, axis=1)
-        peak_clip = float(np.max(frame_scores))
 
-        attr_bonus = _visual_attribute_bonus(query, frames)
-        combined = peak_clip + attr_bonus
+        # Require alignment across decomposed clauses on the strongest frames
+        min_clause = np.min(pos_sims, axis=1)
+        mean_clause = np.mean(pos_sims, axis=1)
+        frame_scores = 0.6 * min_clause + 0.4 * mean_clause
 
-        # Map combined score (typically ~0.18 to 0.42) to 0..10 integer
-        scaled = np.clip((combined - 0.18) / 0.22 * 10.0, 0.0, 10.0)
+        sorted_scores = np.sort(frame_scores)[::-1]
+        peak = float(sorted_scores[0])
+        second = float(sorted_scores[1]) if len(sorted_scores) > 1 else peak
+        combined = 0.75 * peak + 0.25 * second
+
+        scaled = np.clip((combined - 0.16) / 0.16 * 10.0, 0.0, 10.0)
         int_score = int(round(float(scaled)))
-        simulated_vlm_reply = f"Score: {int_score}/10"
-        return parse_vlm_score(simulated_vlm_reply)
+        return parse_vlm_score(f"Score: {int_score}/10")
 
     @staticmethod
     def _decompose_query(query: str) -> list[str]:
-        """Build multi-perspective verification prompts for the query."""
+        """Decompose a natural-language query into verification clauses."""
         q_clean = query.strip()
-        return [
+        prompts = [
             q_clean,
-            f"dashcam footage of {q_clean}",
+            f"a video frame showing {q_clean}",
         ]
+        for token in (" on ", " in ", " at ", " with ", " near ", " behind ", " across "):
+            if token in q_clean.lower():
+                parts = re.split(re.escape(token), q_clean, flags=re.IGNORECASE)
+                for part in parts:
+                    part = part.strip()
+                    if len(part) >= 4:
+                        prompts.append(f"a photo of {part}")
+        return prompts
 
     def rerank(
         self,
@@ -286,16 +191,7 @@ class VLMReranker:
         candidates: Sequence[SegmentRecord],
         top_n: int = CONFIG.rerank_top_n,
     ) -> list[SegmentRecord]:
-        """Rerank candidate segments for `query` and return the top `top_n`.
-
-        Args:
-            query: Natural-language search query.
-            candidates: Candidate segments from Stage 1 retrieval.
-            top_n: Number of top reranked results to keep.
-
-        Returns:
-            New list of `SegmentRecord` sorted by combined VLM + retrieval score.
-        """
+        """Rerank candidate segments for `query` and return the top `top_n`."""
         if not candidates:
             return []
 
@@ -312,9 +208,7 @@ class VLMReranker:
                 if self.backend == "gemini":
                     vlm_score = self._score_with_gemini(query, frames)
                 else:
-                    vlm_score = self._score_with_clip_verifier(
-                        query, frames, sub_query_vecs
-                    )
+                    vlm_score = self._score_with_clip_verifier(frames, sub_query_vecs)
             except Exception as exc:
                 logger.warning("Reranker failed on %s: %s", cand.segment_id, exc)
                 vlm_score = 5.0

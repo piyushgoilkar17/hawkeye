@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SegmentRecord:
-    """Represents a video segment to be stored or retrieved from ChromaDB."""
+    """Represents a video segment stored or retrieved from ChromaDB."""
 
     segment_id: str
     video: str
@@ -33,7 +33,7 @@ class SegmentRecord:
 class ChromaStore:
     """Manages ChromaDB collections for HawkEye video segments.
 
-    Supports both indexing strategies required by Phase 3 & Phase 6:
+    Supports two indexing strategies:
       - `mean`: Mean-pools frame embeddings into one L2-normalized vector per segment.
       - `max_frame`: Stores individual frame vectors and aggregates by max similarity per segment.
     """
@@ -63,6 +63,11 @@ class ChromaStore:
         res = self.mean_col.get(where={"video": video_name}, limit=1)
         return bool(res and res.get("ids"))
 
+    def delete_video(self, video_name: str) -> None:
+        """Remove all indexed segments and frames for a specific video."""
+        self.mean_col.delete(where={"video": video_name})
+        self.frame_col.delete(where={"video": video_name})
+
     def add_segments(
         self,
         video_name: str,
@@ -70,17 +75,7 @@ class ChromaStore:
         frame_paths_per_segment: Sequence[Sequence[str | Path]],
         frame_embeddings_per_segment: Sequence[np.ndarray],
     ) -> int:
-        """Index a video's segments into both mean-pooled and per-frame collections.
-
-        Args:
-            video_name: Filename of the video (e.g., `video1.mp4`).
-            segments: List of `(start, end)` timestamps in seconds.
-            frame_paths_per_segment: Extracted frame file paths for each segment.
-            frame_embeddings_per_segment: Array of shape `(num_frames, dim)` for each segment.
-
-        Returns:
-            Number of segments added.
-        """
+        """Index a video's segments into both mean-pooled and per-frame collections."""
         mean_ids: list[str] = []
         mean_embeddings: list[list[float]] = []
         mean_metadatas: list[dict[str, Any]] = []
@@ -157,19 +152,11 @@ class ChromaStore:
         vector: np.ndarray | Sequence[float],
         k: int = CONFIG.retrieve_top_k,
         pooling: str = CONFIG.default_pooling,
+        video_filter: str | None = None,
     ) -> list[SegmentRecord]:
-        """Query the vector store for the top-k matching segments.
-
-        Args:
-            vector: 1D query embedding vector (L2-normalized).
-            k: Number of candidate segments to return.
-            pooling: Either `"mean"` (Option A: mean-pooled segment vectors) or
-                `"max_frame"` (Option B: per-frame vectors aggregated by max score).
-
-        Returns:
-            List of `SegmentRecord` sorted by descending cosine similarity score.
-        """
+        """Query the vector store for the top-k matching segments."""
         q_list = vector.tolist() if isinstance(vector, np.ndarray) else list(vector)
+        where_clause = {"video": video_filter} if video_filter else None
 
         if pooling == "mean":
             total = self.mean_col.count()
@@ -178,15 +165,15 @@ class ChromaStore:
             res = self.mean_col.query(
                 query_embeddings=[q_list],
                 n_results=min(k, total),
+                where=where_clause,
                 include=["metadatas", "distances"],
             )
-            ids = res["ids"][0]
-            metas = res["metadatas"][0]
-            dists = res["distances"][0]
+            ids = res["ids"][0] if res.get("ids") else []
+            metas = res["metadatas"][0] if res.get("metadatas") else []
+            dists = res["distances"][0] if res.get("distances") else []
 
             records: list[SegmentRecord] = []
             for seg_id, meta, dist in zip(ids, metas, dists):
-                # ChromaDB cosine distance is (1 - cosine_similarity)
                 sim = float(1.0 - dist)
                 records.append(
                     SegmentRecord(
@@ -205,14 +192,14 @@ class ChromaStore:
             total = self.frame_col.count()
             if total == 0:
                 return []
-            # Fetch up to 5 * k frame matches so we can aggregate top-k distinct segments
             res = self.frame_col.query(
                 query_embeddings=[q_list],
                 n_results=min(k * 5, total),
+                where=where_clause,
                 include=["metadatas", "distances"],
             )
-            metas = res["metadatas"][0]
-            dists = res["distances"][0]
+            metas = res["metadatas"][0] if res.get("metadatas") else []
+            dists = res["distances"][0] if res.get("distances") else []
 
             by_segment: dict[str, SegmentRecord] = {}
             for meta, dist in zip(metas, dists):
@@ -233,4 +220,3 @@ class ChromaStore:
             return ranked[:k]
 
         raise ValueError(f"Unknown pooling strategy '{pooling}'. Expected 'mean' or 'max_frame'.")
-

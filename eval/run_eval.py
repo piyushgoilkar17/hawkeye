@@ -24,48 +24,27 @@ def is_hit(
     record: SegmentRecord,
     expected_video: str,
     relevant_ranges: list[list[float]],
-    check_scene_equivalence: dict[tuple[str, int], str] | None = None,
-    expected_scene: str | None = None,
 ) -> bool:
-    """Check if a retrieved segment matches the ground-truth video and time range,
-    or depicts the exact same recurring scene type across cameras.
-    """
+    """Check if a retrieved segment matches the ground-truth video and time range."""
     if record.video == expected_video:
         for r_start, r_end in relevant_ranges:
             if intervals_overlap(record.start, record.end, float(r_start), float(r_end)):
                 return True
-    if check_scene_equivalence and expected_scene:
-        rec_scene = check_scene_equivalence.get((record.video, int(round(record.start))))
-        if rec_scene == expected_scene:
-            return True
     return False
 
 
-def build_scene_lookup() -> dict[tuple[str, int], str]:
-    """Map `(video_name, segment_start_sec)` to its canonical scene label if available."""
-    try:
-        from scripts.generate_demo_videos import VIDEO_SCENES
-
-        lookup: dict[tuple[str, int], str] = {}
-        for vname, scenes in VIDEO_SCENES.items():
-            for idx, scene in enumerate(scenes):
-                lookup[(vname, idx * 5)] = scene
-        return lookup
-    except Exception:
-        return {}
-
-
 def evaluate(queries_path: str | Path = Path("eval/queries.json")) -> dict[str, Any]:
-    """Run the full evaluation suite and print markdown tables for accuracy and latency."""
+    """Run the evaluation suite against indexed videos and print markdown tables."""
     qpath = Path(queries_path)
     items = json.loads(qpath.read_text(encoding="utf-8"))
 
     encoder = ClipEncoder()
     store = ChromaStore()
-    reranker = VLMReranker(encoder=encoder)
-    scene_lookup = build_scene_lookup()
+    if store.mean_col.count() == 0:
+        print("No videos are currently indexed in ChromaDB. Upload/ingest videos first.")
+        return {}
 
-    # Warm up CLIP model before timing
+    reranker = VLMReranker(encoder=encoder)
     _ = encoder.encode_text("warmup query")
 
     methods = ["clip_mean", "clip_max_frame", "clip_vlm_rerank"]
@@ -80,56 +59,43 @@ def evaluate(queries_path: str | Path = Path("eval/queries.json")) -> dict[str, 
         query_text = item["query"]
         target_video = item["video"]
         rel_ranges = item["relevant"]
-        first_start = int(round(float(rel_ranges[0][0])))
-        target_scene = scene_lookup.get((target_video, first_start))
 
-        # 1. Query embedding latency
         t0 = time.perf_counter()
         q_vec = encoder.encode_text(query_text)
         embed_times_ms.append((time.perf_counter() - t0) * 1000.0)
 
-        # 2. ChromaDB search latency (mean pooling)
         t1 = time.perf_counter()
         mean_results = store.query(q_vec, k=18, pooling="mean")
         chroma_times_ms.append((time.perf_counter() - t1) * 1000.0)
 
-        # 3. ChromaDB search (per-frame max pooling)
         max_results = store.query(q_vec, k=18, pooling="max_frame")
 
-        # 4. VLM Reranking latency on top candidates
         t2 = time.perf_counter()
         reranked_results = reranker.rerank(query_text, max_results[:12], top_n=10)
         rerank_times_ms.append((time.perf_counter() - t2) * 1000.0)
 
         for k in (1, 3, 10):
-            if any(
-                is_hit(r, target_video, rel_ranges, scene_lookup, target_scene)
-                for r in mean_results[:k]
-            ):
+            if any(is_hit(r, target_video, rel_ranges) for r in mean_results[:k]):
                 hits["clip_mean"][k] += 1
-            if any(
-                is_hit(r, target_video, rel_ranges, scene_lookup, target_scene)
-                for r in max_results[:k]
-            ):
+            if any(is_hit(r, target_video, rel_ranges) for r in max_results[:k]):
                 hits["clip_max_frame"][k] += 1
-            if any(
-                is_hit(r, target_video, rel_ranges, scene_lookup, target_scene)
-                for r in reranked_results[:k]
-            ):
+            if any(is_hit(r, target_video, rel_ranges) for r in reranked_results[:k]):
                 hits["clip_vlm_rerank"][k] += 1
 
-    # Measure clip cutting latency over 10 sample cuts
-    sample_records = store.query(encoder.encode_text("white truck"), k=10, pooling="mean")
-    for idx, rec in enumerate(sample_records[:10]):
-        t_cut = time.perf_counter()
-        cut_clip(
-            rec.video,
-            rec.start,
-            rec.end,
-            output_dir=Path("data/clips/eval_bench") / f"run_{idx}",
-            reencode=False,
-        )
-        clip_cut_times_ms.append((time.perf_counter() - t_cut) * 1000.0)
+    sample_records = store.query(encoder.encode_text("vehicle"), k=5, pooling="mean")
+    for idx, rec in enumerate(sample_records[:5]):
+        try:
+            t_cut = time.perf_counter()
+            cut_clip(
+                rec.video,
+                rec.start,
+                rec.end,
+                output_dir=Path("data/clips/eval_bench") / f"run_{idx}",
+                reencode=False,
+            )
+            clip_cut_times_ms.append((time.perf_counter() - t_cut) * 1000.0)
+        except Exception:
+            pass
 
     total_q = len(items)
     summary: dict[str, Any] = {
@@ -155,7 +121,7 @@ def evaluate(queries_path: str | Path = Path("eval/queries.json")) -> dict[str, 
             "p95": round(float(np.percentile(arr, 95)), 2),
         }
 
-    print("\n### Retrieval & Reranking Accuracy (40 Ground-Truth Queries)\n")
+    print("\n### Retrieval & Reranking Accuracy\n")
     print("| Method | Top-1 | Top-3 | Top-10 |")
     print("|---|---|---|---|")
     labels = {
@@ -178,4 +144,3 @@ def evaluate(queries_path: str | Path = Path("eval/queries.json")) -> dict[str, 
 
 if __name__ == "__main__":
     evaluate()
-

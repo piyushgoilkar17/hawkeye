@@ -1,4 +1,4 @@
-"""Phase 1 Milestone script: inspect a video, compute segments, and extract frames."""
+"""Phase 1 Milestone script: inspect a user video, compute segments, and extract frames."""
 
 from __future__ import annotations
 
@@ -10,35 +10,17 @@ from hawkeye.ingest.segmenter import get_duration, make_segments
 
 
 def main() -> None:
-    raw_dir = Path("data/raw")
-    videos = sorted(raw_dir.glob("*.mp4"))
-    if not videos:
-        print("No .mp4 videos found in data/raw/. Generating a synthetic test video with ffmpeg...")
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        sample_video = raw_dir / "video1.mp4"
-        import subprocess
+    if len(sys.argv) > 1:
+        video_path = Path(sys.argv[1])
+    else:
+        raw_dir = Path("data/raw")
+        videos = sorted(raw_dir.glob("*.mp4"))
+        if not videos:
+            print("Usage: python scripts/phase1_milestone.py <path_to_video.mp4>")
+            print("Or place an .mp4 file in data/raw/ first.")
+            return
+        video_path = videos[0]
 
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=duration=15.4:size=640x360:rate=30",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-loglevel",
-                "error",
-                str(sample_video),
-            ],
-            check=True,
-        )
-        videos = [sample_video]
-
-    video_path = Path(sys.argv[1]) if len(sys.argv) > 1 else videos[0]
     duration = get_duration(video_path)
     segments = make_segments(duration, seg_len=5.0)
 
@@ -52,4 +34,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

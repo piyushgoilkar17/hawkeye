@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HawkEye - Video Forensics</title>
+  <title>HawkEye - Video Forensics & Incident Search</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
@@ -29,18 +29,19 @@
       border-color: rgba(56, 189, 248, 0.45);
       box-shadow: 0 12px 32px -10px rgba(14, 165, 233, 0.22);
     }
-    .chip {
-      transition: all 0.15s ease;
+    .drop-zone {
+      border: 2px dashed rgba(148, 163, 184, 0.25);
+      transition: all 0.2s ease;
     }
-    .chip:hover {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.5);
-      color: #e0f2fe;
+    .drop-zone.dragover {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.08);
     }
   </style>
 </head>
 <body class="antialiased selection:bg-sky-500 selection:text-white">
 
+  <!-- Header -->
   <header class="sticky top-0 z-30 glass border-b border-slate-800/80">
     <div class="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-center gap-3">
@@ -51,22 +52,22 @@
           <div class="flex items-center gap-2.5">
             <h1 class="text-xl font-bold tracking-tight text-white">HawkEye</h1>
             <span class="text-[11px] mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-              Video Search
+              Video Forensics
             </span>
           </div>
-          <p class="text-xs text-slate-400">CLIP + ChromaDB retrieval with VLM reranking and FFmpeg clip extraction</p>
+          <p class="text-xs text-slate-400">Search surveillance and dashcam footage with natural language or images</p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-3 text-xs mono">
         <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span class="text-slate-400">Segments:</span>
-          <span id="stat-segments" class="text-white font-semibold">-</span>
+          <span id="status-indicator" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span class="text-slate-400">Indexed Segments:</span>
+          <span id="stat-segments" class="text-white font-semibold">0</span>
         </div>
         <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
-          <span class="text-slate-400">Frames:</span>
-          <span id="stat-frames" class="text-white font-semibold">-</span>
+          <span class="text-slate-400">Videos:</span>
+          <span id="stat-videos-count" class="text-white font-semibold">0</span>
         </div>
         <div class="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center gap-2">
           <span class="text-slate-400">Device:</span>
@@ -78,43 +79,86 @@
 
   <main class="max-w-7xl mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
 
+    <!-- Left Sidebar: Settings & Uploaded Videos -->
     <aside class="lg:col-span-4 space-y-6">
-      <div class="glass rounded-2xl p-6 space-y-5">
+
+      <!-- Upload Video Card -->
+      <div class="glass rounded-2xl p-6 space-y-4">
         <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Search Options</h2>
-          <span class="text-xs mono text-sky-400">Retrieve -> Rerank</span>
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Upload Video</h2>
+          <span class="text-xs mono text-sky-400">MP4 / MOV / MKV</span>
+        </div>
+        <p class="text-xs text-slate-400">Upload your own CCTV, dashcam, or security footage to index and search.</p>
+
+        <div id="drop-zone" class="drop-zone rounded-xl p-6 text-center cursor-pointer hover:bg-slate-900/50">
+          <input id="video_upload" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" class="hidden" />
+          <div class="space-y-2">
+            <div class="text-2xl text-slate-400">📁</div>
+            <div class="text-xs text-slate-300 font-medium">
+              <span class="text-sky-400 font-semibold underline">Click to browse</span> or drag & drop video
+            </div>
+            <div id="selected-file-name" class="text-xs mono text-sky-300 truncate"></div>
+          </div>
         </div>
 
+        <button id="ingest-btn" onclick="uploadAndIngestVideo()" type="button"
+          class="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+          <span>Upload & Index Video</span>
+        </button>
+
+        <div id="ingest-progress-box" class="hidden p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
+          <div class="flex justify-between text-xs mono">
+            <span id="ingest-status-text" class="text-slate-300">Processing...</span>
+          </div>
+          <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+            <div id="ingest-progress-bar" class="bg-sky-500 h-1.5 rounded-full w-0 transition-all duration-300"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Uploaded Videos List -->
+      <div class="glass rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Your Videos</h2>
+          <span id="video-count-badge" class="text-xs mono text-slate-400">0 loaded</span>
+        </div>
+        <div id="video-list-empty" class="text-xs text-slate-500 py-3 text-center">
+          No videos uploaded yet.
+        </div>
+        <ul id="video-list" class="space-y-2 max-h-56 overflow-y-auto"></ul>
+      </div>
+
+      <!-- Search Settings -->
+      <div class="glass rounded-2xl p-6 space-y-5">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Search Configuration</h2>
+
         <div>
-          <label class="block text-xs font-medium text-slate-300 mb-1.5">Pooling Mode</label>
-          <select id="pooling" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-sky-400">
-            <option value="max_frame" selected>Per-Frame Max Score</option>
-            <option value="mean">Mean Pooled Segment Vector</option>
+          <label class="block text-xs font-medium text-slate-300 mb-1.5">Search in Video</label>
+          <select id="video_filter" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400">
+            <option value="">All Uploaded Videos</option>
           </select>
         </div>
 
         <div>
-          <div class="flex justify-between text-xs mb-1">
-            <span class="text-slate-300 font-medium">Stage 1: Top-K Candidates</span>
-            <span id="topk-val" class="mono text-sky-400">18</span>
-          </div>
-          <input id="top_k" type="range" min="5" max="50" step="1" value="18"
-            oninput="document.getElementById('topk-val').innerText = this.value"
-            class="w-full accent-sky-500 cursor-pointer" />
+          <label class="block text-xs font-medium text-slate-300 mb-1.5">Pooling Strategy</label>
+          <select id="pooling" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400">
+            <option value="max_frame" selected>Per-Frame Max Score (Best for short events)</option>
+            <option value="mean">Mean Pooled Segment Vector (Faster)</option>
+          </select>
         </div>
 
-        <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-900/75 border border-slate-800">
+        <div class="flex items-center justify-between p-3 rounded-xl bg-slate-900/75 border border-slate-800">
           <div>
-            <div class="text-sm font-medium text-white">Stage 2: VLM Reranker</div>
-            <div class="text-xs text-slate-400">Scores candidate frames 0-10</div>
+            <div class="text-xs font-medium text-white">VLM Reranker</div>
+            <div class="text-[11px] text-slate-400">Re-scores top matches with vision model</div>
           </div>
-          <input id="use_reranker" type="checkbox" checked class="w-5 h-5 accent-sky-500 rounded cursor-pointer" />
+          <input id="use_reranker" type="checkbox" checked class="w-4 h-4 accent-sky-500 rounded cursor-pointer" />
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-2 gap-3">
           <div>
             <div class="flex justify-between text-xs mb-1">
-              <span class="text-slate-300">Return Top-N</span>
+              <span class="text-slate-300">Results</span>
               <span id="topn-val" class="mono text-sky-400">6</span>
             </div>
             <input id="top_n" type="range" min="1" max="12" step="1" value="6"
@@ -123,8 +167,8 @@
           </div>
           <div>
             <div class="flex justify-between text-xs mb-1">
-              <span class="text-slate-300">Clip Pad (sec)</span>
-              <span id="pad-val" class="mono text-sky-400">4.0s</span>
+              <span class="text-slate-300">Clip Padding</span>
+              <span id="pad-val" class="mono text-sky-400">4s</span>
             </div>
             <input id="pad" type="range" min="1" max="6" step="0.5" value="4.0"
               oninput="document.getElementById('pad-val').innerText = this.value + 's'"
@@ -133,84 +177,39 @@
         </div>
       </div>
 
-      <div class="glass rounded-2xl p-6 space-y-4">
-        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Image Query (Optional)</h2>
-        <p class="text-xs text-slate-400">Upload a reference frame or photo to search by visual similarity.</p>
-        <input id="image_input" type="file" accept="image/jpeg,image/png"
-          class="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500/20 file:text-sky-300 hover:file:bg-sky-500/30 cursor-pointer" />
-        <div id="image-preview-wrap" class="hidden relative">
-          <img id="image-preview" class="w-full h-32 object-cover rounded-xl border border-slate-700" />
-          <button onclick="clearImage()" type="button" class="absolute top-2 right-2 bg-slate-900/90 text-xs px-2 py-1 rounded-md text-rose-400 border border-rose-500/30 hover:bg-rose-500/20">Clear</button>
-        </div>
-      </div>
-
-      <div class="glass rounded-2xl p-6 space-y-4">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Indexed Videos</h2>
-          <span class="text-xs mono text-emerald-400">data/raw/</span>
-        </div>
-        <ul id="video-list" class="space-y-1.5 text-xs mono text-slate-300"></ul>
-
-        <div class="pt-3 border-t border-slate-800/80 space-y-2.5">
-          <label class="block text-xs font-medium text-slate-300">Upload & Index MP4</label>
-          <input id="video_upload" type="file" accept="video/mp4"
-            class="block w-full text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-500/20 file:text-emerald-300 hover:file:bg-emerald-500/30 cursor-pointer" />
-          <button id="ingest-btn" onclick="uploadAndIngestVideo()" type="button"
-            class="w-full py-2 px-4 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs font-semibold transition">
-            Index Video
-          </button>
-          <p id="ingest-status" class="text-xs mono text-slate-400 hidden"></p>
-        </div>
-      </div>
     </aside>
 
+    <!-- Right Column: Search & Results -->
     <section class="lg:col-span-8 space-y-6">
 
+      <!-- Search Bar Card -->
       <div class="glass rounded-2xl p-6 space-y-4">
-        <form id="search-form" onsubmit="runSearch(event)" class="flex flex-col sm:flex-row gap-3">
-          <div class="relative flex-1">
+        <form id="search-form" onsubmit="runSearch(event)" class="space-y-3">
+          <div class="flex flex-col sm:flex-row gap-3">
             <input id="query_input" type="text"
-              value="white truck overtaking on the highway"
-              placeholder="Enter search query (e.g., white truck overtaking on the highway)..."
-              class="w-full rounded-xl bg-slate-900/95 border border-slate-700/90 px-4 py-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400" />
+              placeholder="Search for an incident, vehicle, person, or action in your video..."
+              class="flex-1 rounded-xl bg-slate-900/95 border border-slate-700/90 px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400 focus:ring-1 focus:ring-sky-400" />
+            <button id="search-btn" type="submit"
+              class="px-6 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm transition flex items-center justify-center whitespace-nowrap">
+              Search Video
+            </button>
           </div>
-          <button id="search-btn" type="submit"
-            class="px-6 py-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-semibold text-sm transition flex items-center justify-center whitespace-nowrap">
-            Search Footage
-          </button>
-        </form>
 
-        <div>
-          <div class="text-[11px] uppercase tracking-wider text-slate-400 mb-2 font-medium">Sample Queries:</div>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="setQuery('white truck overtaking on the highway')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              white truck overtaking on the highway
-            </button>
-            <button type="button" onclick="setQuery('red car stopped at red traffic light intersection')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              red car stopped at red traffic light intersection
-            </button>
-            <button type="button" onclick="setQuery('person walking across crosswalk at night')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              person walking across crosswalk at night
-            </button>
-            <button type="button" onclick="setQuery('blue police car with flashing lights at night')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              blue police car with flashing lights at night
-            </button>
-            <button type="button" onclick="setQuery('white ambulance with red cross on highway')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              white ambulance with red cross on highway
-            </button>
-            <button type="button" onclick="setQuery('silver sedan driving in heavy rain')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              silver sedan driving in heavy rain
-            </button>
-            <button type="button" onclick="setQuery('orange construction cones blocking highway lane')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              orange construction cones blocking highway lane
-            </button>
-            <button type="button" onclick="setQuery('yellow school bus driving on city street')" class="chip text-xs px-3 py-1.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300">
-              yellow school bus driving on city street
+          <!-- Image Query Attachment (Optional) -->
+          <div class="flex items-center gap-3 pt-2 text-xs">
+            <label class="cursor-pointer text-slate-400 hover:text-sky-300 flex items-center gap-1.5">
+              <span>📷</span>
+              <span id="image-label">Attach reference image (optional)</span>
+              <input id="image_input" type="file" accept="image/jpeg,image/png" class="hidden" />
+            </label>
+            <button id="clear-img-btn" type="button" onclick="clearImage()" class="hidden text-rose-400 hover:underline">
+              Remove image
             </button>
           </div>
-        </div>
+        </form>
       </div>
 
+      <!-- Telemetry Banner -->
       <div id="telemetry-bar" class="hidden glass rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 text-xs mono">
         <div class="flex items-center gap-2">
           <span class="text-emerald-400 font-semibold" id="result-count">0 matches</span>
@@ -219,104 +218,223 @@
         </div>
         <div class="flex flex-wrap items-center gap-4 text-slate-300">
           <span>Retrieval: <strong id="lat-retrieve" class="text-emerald-400">0 ms</strong></span>
-          <span>Rerank: <strong id="lat-rerank" class="text-amber-300">0 ms</strong></span>
+          <span>Reranking: <strong id="lat-rerank" class="text-amber-300">0 ms</strong></span>
           <span>Total: <strong id="lat-total" class="text-sky-300">0 ms</strong></span>
         </div>
       </div>
 
-      <div id="results-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6"></div>
+      <!-- Main Results / Empty State Container -->
+      <div id="results-container">
+        <!-- Default Empty State -->
+        <div id="empty-state" class="glass rounded-2xl p-12 text-center space-y-3">
+          <div class="text-4xl text-slate-500">📹</div>
+          <h3 class="text-base font-semibold text-slate-200">No Videos Uploaded Yet</h3>
+          <p class="text-xs text-slate-400 max-w-md mx-auto">
+            Upload your dashcam or CCTV video file using the panel on the left.
+            HawkEye will extract frames, compute visual embeddings, and let you search for any moment using natural language.
+          </p>
+        </div>
+
+        <!-- Video Results Grid -->
+        <div id="results-grid" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6"></div>
+      </div>
 
     </section>
   </main>
 
   <script>
+    let indexedVideos = [];
+
+    // Dropzone setup
+    const dropZone = document.getElementById('drop-zone');
+    const videoUpload = document.getElementById('video_upload');
+    const selectedFileName = document.getElementById('selected-file-name');
+
+    dropZone.addEventListener('click', () => videoUpload.click());
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files.length) {
+        videoUpload.files = e.dataTransfer.files;
+        selectedFileName.innerText = e.dataTransfer.files[0].name;
+      }
+    });
+    videoUpload.addEventListener('change', () => {
+      if (videoUpload.files.length) {
+        selectedFileName.innerText = videoUpload.files[0].name;
+      }
+    });
+
+    // Image reference setup
     const imageInput = document.getElementById('image_input');
+    const imageLabel = document.getElementById('image-label');
+    const clearImgBtn = document.getElementById('clear-img-btn');
+
     imageInput.addEventListener('change', () => {
-      const file = imageInput.files[0];
-      if (file) {
-        const reader = new FileReader();
-        reader.onload = e => {
-          document.getElementById('image-preview').src = e.target.result;
-          document.getElementById('image-preview-wrap').classList.remove('hidden');
-        };
-        reader.readAsDataURL(file);
+      if (imageInput.files.length) {
+        imageLabel.innerText = `Attached: ${imageInput.files[0].name}`;
+        clearImgBtn.classList.remove('hidden');
       }
     });
 
     function clearImage() {
       imageInput.value = '';
-      document.getElementById('image-preview-wrap').classList.add('hidden');
-    }
-
-    function setQuery(q) {
-      document.getElementById('query_input').value = q;
-      runSearch();
+      imageLabel.innerText = 'Attach reference image (optional)';
+      clearImgBtn.classList.add('hidden');
     }
 
     async function loadStats() {
       try {
         const res = await fetch('/stats');
+        if (!res.ok) throw new Error('Server returned ' + res.status);
         const data = await res.json();
-        document.getElementById('stat-segments').innerText = data.segments_indexed;
-        document.getElementById('stat-frames').innerText = data.frames_indexed;
-        document.getElementById('stat-device').innerText = data.device;
+
+        const segmentsCount = data.segments_indexed || 0;
+        document.getElementById('stat-segments').innerText = segmentsCount;
+        document.getElementById('stat-device').innerText = data.device || 'CPU';
+
+        indexedVideos = data.video_details || [];
+        document.getElementById('stat-videos-count').innerText = indexedVideos.length;
+        document.getElementById('video-count-badge').innerText = `${indexedVideos.length} loaded`;
+
+        const statusDot = document.getElementById('status-indicator');
+        if (segmentsCount > 0) {
+          statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+          document.getElementById('empty-state').classList.add('hidden');
+          document.getElementById('results-grid').classList.remove('hidden');
+        } else {
+          statusDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          document.getElementById('empty-state').classList.remove('hidden');
+          document.getElementById('results-grid').classList.add('hidden');
+          document.getElementById('results-grid').innerHTML = '';
+          document.getElementById('telemetry-bar').classList.add('hidden');
+        }
+
+        // Render video list
         const vList = document.getElementById('video-list');
-        vList.innerHTML = (data.videos || []).map(v => `
-          <li class="flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800/80">
-            <span>${v}</span>
-            <a href="/raw/${v}" target="_blank" class="text-sky-400 hover:underline">raw</a>
-          </li>
-        `).join('');
-      } catch (e) {
-        console.error('Failed to load stats:', e);
+        const emptyMsg = document.getElementById('video-list-empty');
+        const filterSelect = document.getElementById('video_filter');
+
+        if (indexedVideos.length === 0) {
+          emptyMsg.classList.remove('hidden');
+          vList.innerHTML = '';
+          filterSelect.innerHTML = '<option value="">All Uploaded Videos</option>';
+        } else {
+          emptyMsg.classList.add('hidden');
+          vList.innerHTML = indexedVideos.map(v => `
+            <li class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900/75 border border-slate-800 text-xs">
+              <div class="truncate mr-2">
+                <div class="font-medium text-white truncate">${v.name}</div>
+                <div class="text-[11px] mono text-slate-400">${v.duration_sec}s · ${v.size_mb} MB</div>
+              </div>
+              <div class="flex items-center gap-2">
+                <a href="/raw/${v.name}" target="_blank" class="text-sky-400 hover:underline">view</a>
+                <button onclick="deleteVideo('${v.name}')" type="button" class="text-rose-400 hover:text-rose-300">✕</button>
+              </div>
+            </li>
+          `).join('');
+
+          const currentFilter = filterSelect.value;
+          filterSelect.innerHTML = '<option value="">All Uploaded Videos</option>' +
+            indexedVideos.map(v => `<option value="${v.name}" ${v.name === currentFilter ? 'selected' : ''}>${v.name}</option>`).join('');
+        }
+      } catch (err) {
+        console.warn('Could not connect to HawkEye backend:', err.message);
+        document.getElementById('status-indicator').className = 'w-2 h-2 rounded-full bg-rose-500';
+      }
+    }
+
+    async function deleteVideo(name) {
+      if (!confirm(`Delete ${name} and its indexed segments?`)) return;
+      try {
+        const res = await fetch(`/videos/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Delete failed');
+        await loadStats();
+      } catch (err) {
+        alert('Could not delete video: ' + err.message);
       }
     }
 
     async function uploadAndIngestVideo() {
-      const fileInput = document.getElementById('video_upload');
-      const statusEl = document.getElementById('ingest-status');
-      const btn = document.getElementById('ingest-btn');
-      if (!fileInput.files.length) {
-        alert('Select an .mp4 file to upload first.');
+      if (!videoUpload.files.length) {
+        alert('Please choose or drop a video file first.');
         return;
       }
+
+      const file = videoUpload.files[0];
       const formData = new FormData();
-      formData.append('video', fileInput.files[0]);
+      formData.append('video', file);
+
+      const btn = document.getElementById('ingest-btn');
+      const progressBox = document.getElementById('ingest-progress-box');
+      const progressText = document.getElementById('ingest-status-text');
+      const progressBar = document.getElementById('ingest-progress-bar');
 
       btn.disabled = true;
-      statusEl.classList.remove('hidden');
-      statusEl.innerText = 'Extracting frames & indexing...';
+      btn.innerText = 'Uploading & Indexing...';
+      progressBox.classList.remove('hidden');
+      progressText.innerText = `Uploading ${file.name} and extracting frames...`;
+      progressBar.style.width = '45%';
 
       try {
         const res = await fetch('/ingest-upload', { method: 'POST', body: formData });
+        progressBar.style.width = '85%';
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Ingestion failed');
-        statusEl.innerText = `Indexed ${data.video} (${data.segments_added} segments)`;
+
+        progressBar.style.width = '100%';
+        progressText.innerText = `Indexed ${data.video} (${data.segments_added} segments). Ready to search!`;
+
+        videoUpload.value = '';
+        selectedFileName.innerText = '';
         await loadStats();
+
+        setTimeout(() => {
+          progressBox.classList.add('hidden');
+          progressBar.style.width = '0%';
+        }, 4000);
       } catch (err) {
-        statusEl.innerText = `Error: ${err.message}`;
+        progressText.innerText = `Error: ${err.message}`;
+        progressBar.style.width = '0%';
       } finally {
         btn.disabled = false;
+        btn.innerText = 'Upload & Index Video';
       }
     }
 
     async function runSearch(e) {
       if (e) e.preventDefault();
-      const btn = document.getElementById('search-btn');
-      const grid = document.getElementById('results-grid');
+
       const q = document.getElementById('query_input').value.trim();
       const imgFile = imageInput.files[0];
 
       if (!q && !imgFile) {
-        alert('Enter a query or upload a reference image.');
+        alert('Please enter a search query or attach an image.');
         return;
       }
+
+      if (indexedVideos.length === 0) {
+        alert('Please upload a video first before searching.');
+        return;
+      }
+
+      const btn = document.getElementById('search-btn');
+      const grid = document.getElementById('results-grid');
+      const emptyState = document.getElementById('empty-state');
+
+      emptyState.classList.add('hidden');
+      grid.classList.remove('hidden');
 
       btn.disabled = true;
       btn.innerText = 'Searching...';
       grid.innerHTML = `
         <div class="col-span-full glass rounded-2xl p-12 text-center text-slate-400 mono text-sm animate-pulse">
-          Searching segments and cutting clips...
+          Searching video segments and extracting matching clips...
         </div>
       `;
 
@@ -324,11 +442,14 @@
       if (q) formData.append('query', q);
       if (imgFile) formData.append('image', imgFile);
       formData.append('pooling', document.getElementById('pooling').value);
-      formData.append('top_k', document.getElementById('top_k').value);
+      formData.append('top_k', '18');
       formData.append('top_n', document.getElementById('top_n').value);
       formData.append('use_reranker', document.getElementById('use_reranker').checked);
       formData.append('pad', document.getElementById('pad').value);
       formData.append('generate_clips', 'true');
+
+      const vFilter = document.getElementById('video_filter').value;
+      if (vFilter) formData.append('video_filter', vFilter);
 
       try {
         const res = await fetch('/search', { method: 'POST', body: formData });
@@ -343,7 +464,7 @@
         document.getElementById('lat-total').innerText = `${data.total_ms} ms`;
 
         if (!data.results.length) {
-          grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-8 text-center text-slate-400">No matching segments found.</div>`;
+          grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-8 text-center text-slate-400">No matching segments found for this query.</div>`;
           return;
         }
 
@@ -402,11 +523,12 @@
         grid.innerHTML = `<div class="col-span-full glass rounded-2xl p-6 text-rose-400 mono text-sm">Error: ${err.message}</div>`;
       } finally {
         btn.disabled = false;
-        btn.innerText = 'Search Footage';
+        btn.innerText = 'Search Video';
       }
     }
 
-    loadStats().then(() => runSearch());
+    // Load video stats on page load without auto-searching
+    loadStats();
   </script>
 </body>
 </html>

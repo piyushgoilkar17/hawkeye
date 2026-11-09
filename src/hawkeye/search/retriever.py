@@ -30,20 +30,22 @@ class Retriever:
         query: str,
         k: int = CONFIG.retrieve_top_k,
         pooling: str = CONFIG.default_pooling,
+        video_filter: str | None = None,
     ) -> list[SegmentRecord]:
         """Search indexed video segments using a natural-language text query."""
         q_vec = self.encoder.encode_text(query)
-        return self.store.query(q_vec, k=k, pooling=pooling)
+        return self.store.query(q_vec, k=k, pooling=pooling, video_filter=video_filter)
 
     def search_image(
         self,
         image: Image.Image | str | Path,
         k: int = CONFIG.retrieve_top_k,
         pooling: str = CONFIG.default_pooling,
+        video_filter: str | None = None,
     ) -> list[SegmentRecord]:
         """Search indexed video segments using a reference image."""
         q_vecs = self.encoder.encode_images([image])
-        return self.store.query(q_vecs[0], k=k, pooling=pooling)
+        return self.store.query(q_vecs[0], k=k, pooling=pooling, video_filter=video_filter)
 
 
 def format_timestamp(seconds: float) -> str:
@@ -53,4 +55,3 @@ def format_timestamp(seconds: float) -> str:
     mins = (total_sec % 3600) // 60
     secs = total_sec % 60
     return f"{hrs:02d}:{mins:02d}:{secs:02d}"
-

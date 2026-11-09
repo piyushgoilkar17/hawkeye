@@ -1,4 +1,4 @@
-"""FastAPI backend exposing `/search`, `/stats`, `/ingest-upload`, and the HawkEye Web UI."""
+"""FastAPI backend exposing `/search`, `/stats`, `/ingest-upload`, `/videos/{name}`, and the Web UI."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
@@ -27,9 +27,11 @@ from hawkeye.store.chroma_store import ChromaStore
 
 logger = logging.getLogger(__name__)
 
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+
 app = FastAPI(
     title="HawkEye Video Forensics Platform",
-    description="Search CCTV and dashcam footage with natural language or image queries.",
+    description="Upload CCTV or dashcam footage and search with natural language or reference images.",
     version="0.2.0",
 )
 
@@ -108,9 +110,23 @@ def _frame_path_to_url(frame_path: str) -> str:
         return f"/frames/{p.name}"
 
 
+def _list_raw_videos() -> list[dict[str, object]]:
+    """Return metadata for user-uploaded videos in `data/raw/`."""
+    videos = []
+    for p in sorted(CONFIG.raw_videos_dir.iterdir()):
+        if p.is_file() and p.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS:
+            size_mb = round(p.stat().st_size / (1024 * 1024), 2)
+            try:
+                dur = round(get_duration(p), 1)
+            except Exception:
+                dur = 0.0
+            videos.append({"name": p.name, "size_mb": size_mb, "duration_sec": dur})
+    return videos
+
+
 @app.get("/", response_class=HTMLResponse)
 def index() -> HTMLResponse:
-    """Serve the HawkEye Forensics Command Center Web UI."""
+    """Serve the HawkEye Web UI."""
     ui_path = Path("app/static/index.html")
     if ui_path.exists():
         return HTMLResponse(ui_path.read_text(encoding="utf-8"))
@@ -125,13 +141,14 @@ def health() -> dict[str, str]:
 
 @app.get("/stats")
 def stats() -> dict[str, object]:
-    """Return index statistics and available raw videos."""
+    """Return index statistics and uploaded videos."""
     retriever, _ = _get_pipeline()
-    raw_videos = sorted(p.name for p in CONFIG.raw_videos_dir.glob("*.mp4"))
+    video_items = _list_raw_videos()
     return {
         "segments_indexed": retriever.store.mean_col.count(),
         "frames_indexed": retriever.store.frame_col.count(),
-        "videos": raw_videos,
+        "videos": [v["name"] for v in video_items],
+        "video_details": video_items,
         "device": retriever.encoder.device,
         "clip_model": retriever.encoder.model_name,
     }
@@ -139,16 +156,26 @@ def stats() -> dict[str, object]:
 
 @app.post("/ingest-upload")
 async def ingest_uploaded_video(video: UploadFile = File(...)) -> dict[str, object]:
-    """Upload a new `.mp4` video and index its segments into ChromaDB."""
-    if not video.filename or not video.filename.lower().endswith(".mp4"):
-        raise HTTPException(status_code=400, detail="Only .mp4 video files are supported.")
+    """Upload a user video file, segment it into 5s intervals, extract frames, and index into ChromaDB."""
+    if not video.filename:
+        raise HTTPException(status_code=400, detail="Missing filename.")
 
     safe_name = Path(video.filename).name
+    suffix = Path(safe_name).suffix.lower()
+    if suffix not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{suffix}'. Upload MP4, MOV, MKV, WEBM, or AVI.",
+        )
+
     dest_path = CONFIG.raw_videos_dir / safe_name
     with dest_path.open("wb") as out_file:
         shutil.copyfileobj(video.file, out_file)
 
     retriever, _ = _get_pipeline()
+    # Remove any previous index entries for the same filename before re-indexing
+    retriever.store.delete_video(safe_name)
+
     duration = get_duration(dest_path)
     segments = make_segments(duration, seg_len=CONFIG.segment_length)
 
@@ -157,7 +184,11 @@ async def ingest_uploaded_video(video: UploadFile = File(...)) -> dict[str, obje
     for start, end in segments:
         frames = extract_frames(dest_path, start=start, end=end, fps=CONFIG.sample_fps)
         frame_paths_per_seg.append(frames)
-        embs = retriever.encoder.encode_images(frames) if frames else retriever.encoder.encode_images([])
+        embs = (
+            retriever.encoder.encode_images(frames)
+            if frames
+            else retriever.encoder.encode_images([])
+        )
         embeddings_per_seg.append(embs)
 
     added = retriever.store.add_segments(
@@ -174,10 +205,36 @@ async def ingest_uploaded_video(video: UploadFile = File(...)) -> dict[str, obje
     }
 
 
+@app.delete("/videos/{video_name}")
+def delete_video(video_name: str) -> dict[str, object]:
+    """Delete an uploaded video and its indexed segments, frames, and clips."""
+    safe_name = Path(video_name).name
+    retriever, _ = _get_pipeline()
+    retriever.store.delete_video(safe_name)
+
+    raw_path = CONFIG.raw_videos_dir / safe_name
+    if raw_path.exists():
+        raw_path.unlink()
+
+    stem = Path(safe_name).stem
+    frames_subdir = CONFIG.frames_dir / stem
+    if frames_subdir.exists():
+        shutil.rmtree(frames_subdir, ignore_errors=True)
+
+    for clip_file in CONFIG.clips_dir.glob(f"{stem}_*.mp4"):
+        clip_file.unlink(missing_ok=True)
+
+    return {
+        "deleted": safe_name,
+        "total_segments": retriever.store.mean_col.count(),
+    }
+
+
 @app.post("/search", response_model=SearchResponse)
 async def search(
     query: Optional[str] = Form(default=None),
     image: Optional[UploadFile] = File(default=None),
+    video_filter: Optional[str] = Form(default=None),
     top_k: int = Form(default=CONFIG.retrieve_top_k),
     top_n: int = Form(default=CONFIG.rerank_top_n),
     pooling: str = Form(default=CONFIG.default_pooling),
@@ -185,7 +242,7 @@ async def search(
     generate_clips: bool = Form(default=True),
     pad: float = Form(default=CONFIG.clip_padding_sec),
 ) -> SearchResponse:
-    """Search indexed video segments by text query or uploaded image."""
+    """Search indexed video segments by text query or uploaded reference image."""
     if (not query or not query.strip()) and image is None:
         raise HTTPException(
             status_code=400,
@@ -194,6 +251,7 @@ async def search(
 
     t_start = time.perf_counter()
     retriever, reranker = _get_pipeline()
+    v_filter = video_filter.strip() if (video_filter and video_filter.strip()) else None
 
     t0 = time.perf_counter()
     if image is not None:
@@ -202,11 +260,15 @@ async def search(
             pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}") from exc
-        candidates = retriever.search_image(pil_img, k=top_k, pooling=pooling)
+        candidates = retriever.search_image(
+            pil_img, k=top_k, pooling=pooling, video_filter=v_filter
+        )
         effective_query = query.strip() if (query and query.strip()) else "matching visual scene"
     else:
         effective_query = query.strip()  # type: ignore[union-attr]
-        candidates = retriever.search_text(effective_query, k=top_k, pooling=pooling)
+        candidates = retriever.search_text(
+            effective_query, k=top_k, pooling=pooling, video_filter=v_filter
+        )
     retrieve_ms = (time.perf_counter() - t0) * 1000.0
 
     t1 = time.perf_counter()
@@ -234,7 +296,7 @@ async def search(
                 video=rec.video,
                 start=rec.start,
                 end=rec.end,
-                time_range=f"{format_timestamp(rec.start)} – {format_timestamp(rec.end)}",
+                time_range=f"{format_timestamp(rec.start)} - {format_timestamp(rec.end)}",
                 score=rec.score,
                 vlm_score=rec.vlm_score,
                 clip_url=clip_url,

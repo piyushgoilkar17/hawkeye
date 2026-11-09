@@ -1,6 +1,6 @@
-"""End-to-end video ingestion pipeline (Phase 3).
+"""Batch video ingestion CLI (Phase 3).
 
-Loops over `data/raw/*.mp4`:
+Loops over videos in `data/raw/`:
   1. Computes 5-second logical segments (`segmenter.py`)
   2. Extracts 1 frame/sec per segment (`frames.py`)
   3. Computes L2-normalized CLIP image embeddings (`clip_encoder.py`)
@@ -28,27 +28,26 @@ logging.basicConfig(
 )
 logger = logging.getLogger("hawkeye.ingest")
 
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+
 
 def ingest_directory(
     raw_dir: str | Path = CONFIG.raw_videos_dir,
     force: bool = False,
 ) -> int:
-    """Ingest all `.mp4` videos in `raw_dir` into ChromaDB.
-
-    Args:
-        raw_dir: Directory containing source `.mp4` videos.
-        force: If True, re-index videos even if already present in ChromaDB.
-
-    Returns:
-        Total number of newly indexed segments.
-    """
+    """Ingest all video files in `raw_dir` into ChromaDB."""
     raw_path = Path(raw_dir)
-    videos = sorted(raw_path.glob("*.mp4"))
+    raw_path.mkdir(parents=True, exist_ok=True)
+    videos = sorted(
+        p for p in raw_path.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS
+    )
     if not videos:
-        logger.warning("No .mp4 files found in %s. Generating demo videos...", raw_path)
-        from scripts.generate_demo_videos import generate_videos
-
-        videos = generate_videos(raw_path)
+        logger.info(
+            "No video files found in %s. Upload videos via the Web UI or place .mp4 files in %s.",
+            raw_path,
+            raw_path,
+        )
+        return 0
 
     encoder = ClipEncoder()
     store = ChromaStore()
@@ -58,6 +57,9 @@ def ingest_directory(
         if not force and store.is_video_indexed(video_path.name):
             logger.info("Skipping %s (already indexed in ChromaDB)", video_path.name)
             continue
+
+        if force:
+            store.delete_video(video_path.name)
 
         duration = get_duration(video_path)
         segments = make_segments(duration, seg_len=CONFIG.segment_length)
@@ -97,12 +99,12 @@ def ingest_directory(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest raw MP4 videos into HawkEye ChromaDB.")
+    parser = argparse.ArgumentParser(description="Ingest videos from data/raw/ into ChromaDB.")
     parser.add_argument(
         "--raw-dir",
         type=Path,
         default=CONFIG.raw_videos_dir,
-        help="Path to directory containing raw .mp4 videos.",
+        help="Path to directory containing raw videos.",
     )
     parser.add_argument(
         "--force",
@@ -116,4 +118,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
