@@ -99,6 +99,16 @@ pytest -v
 python eval/run_eval.py
 ```
 
+### 4. Deploy to Modal ($30/mo Free Starter Credit)
+
+[modal_app.py](modal_app.py) packages FFmpeg, pre-cached CLIP weights, and a persistent Modal Volume (`hawkeye-data`) for uploaded videos and ChromaDB:
+
+```bash
+pip install modal
+modal setup
+modal deploy modal_app.py
+```
+
 ## Evaluation Results
 
 Measured across 40 labeled queries in `eval/queries.json` on Apple Silicon (`mps`):

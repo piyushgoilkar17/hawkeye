@@ -7,7 +7,7 @@ import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,6 +29,23 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
 
+_storage_hooks: list[Callable[[str], None]] = []
+
+
+def register_storage_hook(hook: Callable[[str], None]) -> None:
+    """Register a callback invoked after persistent `data/` mutations (e.g., volume commit)."""
+    if hook not in _storage_hooks:
+        _storage_hooks.append(hook)
+
+
+def _notify_storage_change(reason: str) -> None:
+    for hook in _storage_hooks:
+        try:
+            hook(reason)
+        except Exception as exc:
+            logger.warning("Storage hook failed (%s): %s", reason, exc)
+
+
 app = FastAPI(
     title="HawkEye Video Forensics Platform",
     description="Upload CCTV or dashcam footage and search with natural language or reference images.",
@@ -49,6 +66,12 @@ CONFIG.raw_videos_dir.mkdir(parents=True, exist_ok=True)
 app.mount("/clips", StaticFiles(directory=str(CONFIG.clips_dir)), name="clips")
 app.mount("/frames", StaticFiles(directory=str(CONFIG.frames_dir)), name="frames")
 app.mount("/raw", StaticFiles(directory=str(CONFIG.raw_videos_dir)), name="raw")
+
+_static_dir = Path("app/static")
+if not _static_dir.exists():
+    _static_dir = Path(__file__).resolve().parents[2] / "app" / "static"
+if _static_dir.exists():
+    app.mount("/static", StaticFiles(directory=str(_static_dir)), name="static")
 
 _encoder: ClipEncoder | None = None
 _store: ChromaStore | None = None
@@ -128,6 +151,8 @@ def _list_raw_videos() -> list[dict[str, object]]:
 def index() -> HTMLResponse:
     """Serve the HawkEye Web UI."""
     ui_path = Path("app/static/index.html")
+    if not ui_path.exists():
+        ui_path = Path(__file__).resolve().parents[2] / "app" / "static" / "index.html"
     if ui_path.exists():
         return HTMLResponse(ui_path.read_text(encoding="utf-8"))
     return HTMLResponse("<h1>HawkEye API is running. UI file not found.</h1>")
@@ -197,6 +222,7 @@ async def ingest_uploaded_video(video: UploadFile = File(...)) -> dict[str, obje
         frame_paths_per_segment=frame_paths_per_seg,
         frame_embeddings_per_segment=embeddings_per_seg,
     )
+    _notify_storage_change(f"ingest:{safe_name}")
     return {
         "video": safe_name,
         "duration_sec": round(duration, 2),
@@ -224,6 +250,7 @@ def delete_video(video_name: str) -> dict[str, object]:
     for clip_file in CONFIG.clips_dir.glob(f"{stem}_*.mp4"):
         clip_file.unlink(missing_ok=True)
 
+    _notify_storage_change(f"delete:{safe_name}")
     return {
         "deleted": safe_name,
         "total_segments": retriever.store.mean_col.count(),

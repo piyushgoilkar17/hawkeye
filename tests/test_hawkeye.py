@@ -105,8 +105,43 @@ def test_fastapi_health_and_validation() -> None:
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
 
+    # Root should serve the HawkEye HTML dashboard
+    root_resp = client.get("/")
+    assert root_resp.status_code == 200
+    assert "<title>HawkEye</title>" in root_resp.text
+
+    # Static marquee images should be served
+    for name in ("highway.jpg", "parking.jpg", "crosswalk.jpg", "loading_bay.jpg"):
+        img_resp = client.get(f"/static/marquee/{name}")
+        assert img_resp.status_code == 200
+
     # Missing both query and image should return 400
     bad_resp = client.post("/search", data={})
     assert bad_resp.status_code == 400
+
+
+def test_storage_hook_registration() -> None:
+    from hawkeye import api
+
+    events: list[str] = []
+
+    def hook(reason: str) -> None:
+        events.append(reason)
+
+    api.register_storage_hook(hook)
+    api.register_storage_hook(hook)  # idempotent
+    try:
+        api._notify_storage_change("ingest:sample.mp4")
+        assert events == ["ingest:sample.mp4"]
+    finally:
+        if hook in api._storage_hooks:
+            api._storage_hooks.remove(hook)
+
+
+def test_modal_app_compiles() -> None:
+    import py_compile
+
+    modal_path = Path(__file__).resolve().parents[1] / "modal_app.py"
+    py_compile.compile(str(modal_path), doraise=True)
 
 
